@@ -1,0 +1,1660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SHA &amp; HMAC, hand-cranked — the q is silent</title>
+<meta name="description" content="An interactive walkthrough of cryptographic hashing. Watch SHA-256's compression rounds chew through a message, see the SHA-3 sponge, build HMAC by hand, and find collisions in a truncated hash via the birthday paradox.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,600;0,9..144,800;1,9..144,400&family=JetBrains+Mono:wght@300;400;500;700&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --ink:           #0d0d0e;
+    --paper:         #f1ece2;
+    --paper-soft:    #e8e1d3;
+    --paper-deep:    #ddd4be;
+    --rule:          #2a2a2c;
+    --accent:        #d2492a;
+    --accent-deep:   #a0341d;
+    --muted:         #6b6760;
+    --good:          #5a8a55;
+    --highlight:     #f7d8a5;
+    --hash:          #6d4f8a;
+    --hmac:          #4f7a8a;
+    --collision:     #b85e3a;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font-family: 'Fraunces', Georgia, serif;
+    font-weight: 400; line-height: 1.6;
+    overflow-x: hidden;
+    background-image:
+      radial-gradient(circle at 25% 15%, rgba(13,13,14,0.025) 1px, transparent 1.5px),
+      radial-gradient(circle at 75% 80%, rgba(13,13,14,0.02) 1px, transparent 1.5px),
+      radial-gradient(circle at 50% 50%, rgba(13,13,14,0.015) 1px, transparent 1.5px);
+    background-size: 23px 23px, 31px 31px, 17px 17px;
+  }
+  .mono { font-family: 'JetBrains Mono', monospace; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; padding-bottom: 1px; }
+  a:hover { color: var(--accent-deep); }
+  sup { font-size: 0.7em; }
+  sub { font-size: 0.7em; }
+
+  /* NAV */
+  nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    padding: 18px 48px;
+    background: rgba(241,236,226,0.94);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--rule);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  nav .brand { font-family: 'JetBrains Mono', monospace; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 500; }
+  nav .brand a { color: var(--ink); border: 0; }
+  nav .brand .silent { text-decoration: line-through; text-decoration-thickness: 1.5px; color: var(--muted); }
+  nav ul { list-style: none; display: flex; gap: 28px; }
+  nav ul a { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: var(--ink); border: 0; text-transform: uppercase; }
+  nav ul a:hover { color: var(--accent); }
+  @media (max-width: 720px) { nav { padding: 14px 20px; } nav ul { display: none; } }
+
+  /* HERO */
+  main { padding-top: 80px; max-width: 1320px; margin: 0 auto; }
+  header.hero { padding: 60px 48px 40px; border-bottom: 1px solid var(--rule); }
+  @media (max-width: 720px) { header.hero { padding: 40px 24px 28px; } }
+  .hero-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; color: var(--muted);
+    letter-spacing: 0.1em; text-transform: uppercase;
+    margin-bottom: 24px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .hero-meta .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--hash); box-shadow: 0 0 0 4px rgba(109,79,138,0.25); }
+  header.hero h1 {
+    font-family: 'Fraunces', serif;
+    font-weight: 300; font-size: clamp(44px, 7.5vw, 88px);
+    line-height: 1.0; letter-spacing: -0.03em; margin-bottom: 18px;
+  }
+  header.hero h1 em { font-style: italic; color: var(--hash); font-weight: 400; }
+  header.hero h1 .amp { font-style: italic; font-weight: 300; color: var(--muted); }
+  header.hero p.lede {
+    font-size: clamp(17px, 1.5vw, 20px);
+    line-height: 1.55;
+    max-width: 720px;
+  }
+
+  /* SECTIONS */
+  section { padding: 60px 48px; }
+  @media (max-width: 720px) { section { padding: 40px 24px; } }
+  .section-head {
+    display: flex; align-items: baseline; gap: 24px;
+    margin-bottom: 36px;
+    border-bottom: 1px solid var(--ink); padding-bottom: 14px;
+  }
+  .section-num { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.2em; color: var(--muted); }
+  .section-title {
+    font-family: 'Fraunces', serif; font-weight: 400; font-style: italic;
+    font-size: clamp(28px, 4vw, 40px);
+    letter-spacing: -0.02em; flex: 1;
+  }
+  .section-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--paper); padding: 5px 11px;
+  }
+  .section-tag.hash { background: var(--hash); }
+  .section-tag.hmac { background: var(--hmac); }
+  .section-tag.collision { background: var(--collision); }
+
+  /* PRIMER */
+  .primer-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 24px;
+  }
+  .primer-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 22px;
+  }
+  .primer-card .label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  .primer-card h4 { font-family: 'Fraunces', serif; font-weight: 400; font-style: italic; font-size: 18px; margin-bottom: 10px; }
+  .primer-card p { line-height: 1.55; font-size: 14px; }
+
+  .primer-essay {
+    margin-top: 28px;
+    padding: 28px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+  }
+  .primer-essay p { font-size: 16px; line-height: 1.7; margin-bottom: 14px; }
+  .primer-essay p:last-child { margin-bottom: 0; }
+  .primer-essay em.highlight {
+    font-style: normal;
+    background: var(--highlight);
+    padding: 0 3px;
+  }
+
+  /* INPUT */
+  .ctl-row {
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .ctl-row label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted);
+  }
+  .ctl-row input[type="text"], .ctl-row input[type="number"], .ctl-row select {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px; background: var(--paper); border: 1px solid var(--rule); color: var(--ink);
+    padding: 8px 10px; min-width: 80px;
+  }
+  .ctl-row input:focus, .ctl-row select:focus { outline: none; border-color: var(--accent); }
+  .ctl-row button {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 9px 16px;
+    border: 1px solid var(--ink);
+    background: var(--paper); color: var(--ink); cursor: pointer;
+  }
+  .ctl-row button:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  .ctl-row button.primary {
+    background: var(--hash); color: var(--paper); border-color: var(--hash);
+  }
+  .ctl-row button.primary:hover:not(:disabled) {
+    background: var(--accent-deep); border-color: var(--accent-deep);
+  }
+  .ctl-row .gap { flex: 1; }
+
+  /* PAYLOAD INPUT */
+  .payload-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 22px;
+    margin-bottom: 24px;
+  }
+  .payload-card .pc-row {
+    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .payload-card .pc-row:last-child { margin-bottom: 0; }
+  .payload-card label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted);
+    flex: 0 0 auto;
+  }
+  .payload-card input[type="text"] {
+    flex: 1; min-width: 200px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px; background: var(--paper); border: 1px solid var(--rule);
+    padding: 9px 12px; color: var(--ink);
+  }
+  .payload-card input:focus { outline: none; border-color: var(--accent); }
+
+  /* TRACE LAYOUT */
+  .trace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    gap: 28px;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 980px) { .trace-grid { grid-template-columns: 1fr; } }
+  .trace-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 22px;
+  }
+  .trace-card .trace-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 14px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .trace-card .trace-label .badge {
+    background: var(--ink); color: var(--paper);
+    padding: 3px 9px; font-size: 9px; letter-spacing: 0.1em;
+  }
+  .trace-card .trace-label .badge.hash { background: var(--hash); }
+
+  /* SHA STATE GRID */
+  .sha-state {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 4px;
+    margin-bottom: 14px;
+  }
+  .sha-cell {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    padding: 8px 6px;
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+    transition: all 0.2s;
+  }
+  .sha-cell .sc-label {
+    font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .sha-cell .sc-val {
+    font-size: 11px;
+    color: var(--ink);
+    word-break: break-all;
+  }
+  .sha-cell.changed {
+    background: var(--highlight);
+    border-color: var(--accent);
+  }
+  .sha-cell.changed .sc-val { color: var(--accent-deep); font-weight: 500; }
+
+  /* Round formula list */
+  .formula-list {
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    line-height: 1.7;
+  }
+  .formula-list .fl-row { padding: 3px 0; }
+  .formula-list .fl-row .lbl { color: var(--muted); display: inline-block; min-width: 70px; }
+  .formula-list .fl-row .val { color: var(--ink); }
+  .formula-list .fl-row.sum { border-top: 1px dashed var(--rule); padding-top: 8px; margin-top: 4px; }
+  .formula-list .fl-row.sum .val { color: var(--accent-deep); font-weight: 500; }
+
+  /* Padded message display */
+  .padded-msg {
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 14px 16px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    line-height: 1.6;
+    word-break: break-all;
+    margin-bottom: 14px;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+  .padded-msg .pm-label {
+    font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .padded-msg .byte { display: inline-block; padding: 1px 3px; }
+  .padded-msg .byte.original { background: var(--paper-deep); }
+  .padded-msg .byte.padding { color: var(--accent-deep); background: rgba(184,94,58,0.12); }
+  .padded-msg .byte.length { background: var(--highlight); color: var(--accent-deep); font-weight: 500; }
+
+  /* Step controls */
+  .step-controls {
+    display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+    margin-top: 14px;
+  }
+  .step-controls button {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 7px 12px;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .step-controls button:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  .step-controls button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .step-controls button.primary {
+    background: var(--accent); color: var(--paper); border-color: var(--accent);
+  }
+  .step-controls .step-counter {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.12em;
+    color: var(--muted);
+    margin-left: auto;
+  }
+  .step-controls input[type="range"] { flex: 1; min-width: 120px; }
+
+  /* Final hash output */
+  .hash-output {
+    border: 2px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 16px 20px;
+    margin-top: 14px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .hash-output .ho-label {
+    font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 6px;
+  }
+  .hash-output .ho-value {
+    font-size: 14px;
+    word-break: break-all;
+    line-height: 1.5;
+  }
+
+  /* NOTE */
+  .note {
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    padding: 24px 28px;
+  }
+  .note .note-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 8px;
+  }
+  .note h3 {
+    font-family: 'Fraunces', serif;
+    font-weight: 400; font-style: italic;
+    font-size: 24px; margin-bottom: 14px;
+  }
+  .note p { font-size: 15.5px; line-height: 1.65; margin-bottom: 12px; }
+  .note p:last-child { margin-bottom: 0; }
+  .note code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    background: var(--paper-deep);
+    padding: 1px 5px;
+    border-radius: 2px;
+  }
+  .note em.h { font-style: normal; background: var(--highlight); padding: 0 3px; }
+
+  /* Merkle-Damgård flow diagram */
+  .md-flow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 14px 0;
+  }
+  .md-block {
+    flex: 0 0 110px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 14px 12px;
+    text-align: center;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .md-block.iv { background: var(--paper-soft); border-style: dashed; }
+  .md-block.compress { background: var(--ink); color: var(--paper); }
+  .md-block.compress .lbl { color: var(--accent); }
+  .md-block.final { background: var(--highlight); border-color: var(--accent); }
+  .md-block .lbl { font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .md-block .val { font-size: 11px; }
+  .md-arrow { font-size: 18px; color: var(--rule); }
+
+  /* Sponge SVG */
+  .sponge-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .sponge-card svg { display: block; max-width: 100%; height: auto; }
+  .sponge-svg .rate { fill: var(--paper); stroke: var(--ink); stroke-width: 1.5; }
+  .sponge-svg .capacity { fill: var(--paper-deep); stroke: var(--ink); stroke-width: 1.5; }
+  .sponge-svg .perm { fill: var(--ink); stroke: var(--ink); }
+  .sponge-svg .perm-text { fill: var(--paper); }
+  .sponge-svg .arrow { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+  .sponge-svg .label { font-family: 'JetBrains Mono', monospace; font-size: 11px; fill: var(--ink); }
+  .sponge-svg .small-label { font-family: 'JetBrains Mono', monospace; font-size: 9px; fill: var(--muted); }
+  .sponge-svg .msg-block { fill: var(--highlight); stroke: var(--accent); stroke-width: 1.5; }
+  .sponge-svg .out-block { fill: var(--accent); stroke: var(--accent-deep); stroke-width: 1.5; }
+  .sponge-svg .xor { fill: var(--paper); stroke: var(--accent); stroke-width: 2; }
+  .sponge-svg .xor-text { font-family: 'JetBrains Mono', monospace; font-size: 14px; fill: var(--accent); font-weight: 500; }
+
+  /* HMAC walkthrough */
+  .hmac-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  .hmac-step {
+    border: 1px solid var(--rule);
+    background: var(--paper-soft);
+    padding: 18px;
+    transition: all 0.2s;
+  }
+  .hmac-step.active {
+    background: var(--paper);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--highlight);
+  }
+  .hmac-step .hs-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .hmac-step h4 {
+    font-family: 'Fraunces', serif;
+    font-style: italic; font-weight: 400;
+    font-size: 18px;
+    margin-bottom: 10px;
+  }
+  .hmac-step .hs-formula {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--accent-deep);
+    background: var(--paper-deep);
+    padding: 8px 10px;
+    border-radius: 2px;
+    margin-bottom: 8px;
+    word-break: break-all;
+  }
+  .hmac-step .hs-bytes {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    padding: 8px 10px;
+    margin-top: 8px;
+    word-break: break-all;
+    max-height: 80px;
+    overflow-y: auto;
+    line-height: 1.5;
+  }
+  .hmac-step .hs-bytes .lbl { color: var(--muted); font-size: 9px; letter-spacing: 0.15em; text-transform: uppercase; display: block; margin-bottom: 2px; }
+
+  /* BIRTHDAY ATTACK */
+  .bday-card {
+    border: 1px solid var(--ink);
+    background: var(--paper-soft);
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .bday-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .bday-stat {
+    border: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 14px 16px;
+  }
+  .bday-stat .bs-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .bday-stat .bs-value {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 18px; font-weight: 500;
+    color: var(--ink);
+  }
+  .bday-stat.expected .bs-value { color: var(--hash); }
+  .bday-stat.found .bs-value { color: var(--collision); }
+  .bday-collision {
+    border: 2px solid var(--collision);
+    background: var(--paper);
+    padding: 16px 20px;
+    margin-top: 14px;
+    font-family: 'JetBrains Mono', monospace;
+    display: none;
+  }
+  .bday-collision.shown { display: block; }
+  .bday-collision .bc-label {
+    font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--collision); margin-bottom: 8px;
+  }
+  .bday-collision .bc-row {
+    padding: 4px 0;
+    font-size: 12px;
+  }
+  .bday-collision .bc-row .lbl {
+    color: var(--muted); display: inline-block; min-width: 100px;
+  }
+  .bday-progress {
+    height: 8px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    overflow: hidden;
+    margin-top: 12px;
+  }
+  .bday-progress-bar {
+    height: 100%;
+    background: var(--collision);
+    width: 0;
+    transition: width 0.05s linear;
+  }
+
+  /* COMPARE TABLE (hash families) */
+  .compare-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 13px;
+    margin-bottom: 24px;
+  }
+  .compare-table th, .compare-table td {
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    text-align: left; vertical-align: top;
+  }
+  .compare-table th {
+    background: var(--ink); color: var(--paper);
+    font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .compare-table tr:nth-child(even) td { background: var(--paper-soft); }
+  .compare-table td:first-child { font-weight: 500; color: var(--muted); }
+  .compare-table td.broken { color: var(--collision); font-weight: 500; }
+  .compare-table td.good { color: var(--good); font-weight: 500; }
+
+  /* Footer */
+  footer {
+    padding: 40px 48px 60px;
+    border-top: 1px solid var(--rule);
+    margin-top: 60px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; letter-spacing: 0.08em;
+    color: var(--muted);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px;
+  }
+  footer a { color: var(--ink); border-bottom-color: var(--rule); }
+  footer a:hover { color: var(--accent); border-color: var(--accent); }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="brand">
+    <a href="/">the q is <span class="silent">silent</span></a>
+  </div>
+  <ul>
+    <li><a href="/#about">About</a></li>
+    <li><a href="/#apps">Apps</a></li>
+    <li><a href="/guides/">Guides</a></li>
+    <li><a href="/#contact">Contact</a></li>
+  </ul>
+</nav>
+
+<main>
+
+  <header class="hero">
+    <div class="hero-meta">
+      <span class="dot"></span>
+      <span>v0.1 — interactive · real SHA-256 from scratch · birthday-attack collision finder</span>
+    </div>
+    <h1>SHA <span class="amp">&amp;</span> <em>HMAC</em>, hand-cranked</h1>
+    <p class="lede">
+      Hashes are the workhorse of cryptography — every signature, every
+      KDF, every commitment scheme is built on top of one. Watch SHA-256's
+      Merkle-Damgård compression chew through a message round by round,
+      see the SHA-3 sponge in diagram form, build HMAC by hand, and find
+      a real collision in a truncated hash through the birthday paradox.
+    </p>
+  </header>
+
+  <!-- ============ /01 PRIMER ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/01</span>
+      <h2 class="section-title">what hashes do</h2>
+    </div>
+
+    <div class="primer-grid">
+      <div class="primer-card">
+        <div class="label">// property 1</div>
+        <h4>Deterministic</h4>
+        <p>Same input always yields the same output. Every time, on every machine.</p>
+      </div>
+      <div class="primer-card">
+        <div class="label">// property 2</div>
+        <h4>Fixed-size output</h4>
+        <p>Hash a single byte or a 4 GB file — output is the same length. SHA-256 is always 32 bytes.</p>
+      </div>
+      <div class="primer-card">
+        <div class="label">// property 3</div>
+        <h4>Avalanche</h4>
+        <p>Flip one input bit and roughly half the output bits flip — unpredictably scattered.</p>
+      </div>
+      <div class="primer-card">
+        <div class="label">// property 4</div>
+        <h4>Pre-image resistant</h4>
+        <p>Given a hash, no efficient way to find <em>any</em> input that produces it. One-way.</p>
+      </div>
+      <div class="primer-card">
+        <div class="label">// property 5</div>
+        <h4>Collision resistant</h4>
+        <p>No efficient way to find <em>two different</em> inputs that produce the same hash.</p>
+      </div>
+    </div>
+
+    <div class="primer-essay">
+      <p>
+        That last property is the most interesting cryptographically. The output
+        space of SHA-256 is <code>2<sup>256</sup></code> values; the input space is infinite,
+        so collisions <em>must</em> exist. The guarantee is just that you can't
+        find one — even with arbitrary computational resources by today's
+        standards.
+      </p>
+      <p>
+        The bound isn't <code>2<sup>256</sup></code> tries, though. By the
+        <em class="highlight">birthday paradox</em>, you only need ~<code>2<sup>n/2</sup></code> tries
+        to find a collision in an n-bit hash. So SHA-256's collision resistance
+        is really 128 bits of work — which is still far beyond reach, but it's why
+        nobody seriously proposes a 128-bit cryptographic hash.
+      </p>
+      <p>
+        We'll find a real collision in a truncated SHA-256 below. With 24 bits
+        of output, the birthday-attack expected work is just <code>2<sup>12</sup> = 4096</code>
+        tries — a fraction of a second.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /02 SHA-256 ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/02</span>
+      <h2 class="section-title">SHA-256, hand-cranked</h2>
+      <span class="section-tag hash">Merkle-Damgård · 64 rounds per block</span>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        SHA-256 reads a message in 512-bit (64-byte) blocks and threads a
+        256-bit state through them. The structure is
+        <em class="highlight">Merkle-Damgård</em>: an initial hash <code>H₀</code>,
+        a compression function <code>C(state, block) → state</code>, and a final
+        output. The compression function is where all the cryptographic
+        action happens.
+      </p>
+    </div>
+
+    <div class="payload-card">
+      <div class="pc-row">
+        <label>Message</label>
+        <input type="text" id="sha-input" value="hello" maxlength="55">
+      </div>
+      <div class="pc-row">
+        <button id="sha-load-empty">Load empty string</button>
+        <button id="sha-load-abc">Load "abc"</button>
+        <button id="sha-load-hello">Load "hello"</button>
+        <button id="sha-load-quickbrown">Load pangram</button>
+        <button id="sha-compute" class="primary">Compute SHA-256</button>
+      </div>
+    </div>
+
+    <!-- MD flow -->
+    <div class="trace-card" style="margin-bottom: 24px;">
+      <div class="trace-label">
+        <span>Merkle-Damgård flow</span>
+        <span class="badge hash">SHA-256</span>
+      </div>
+      <div class="md-flow" id="md-flow"></div>
+    </div>
+
+    <!-- Padded message -->
+    <div class="padded-msg" id="padded-msg">
+      <div class="pm-label">// padded message (519 bytes)</div>
+      <div id="padded-bytes"></div>
+    </div>
+
+    <div class="trace-grid">
+      <div class="trace-card">
+        <div class="trace-label">
+          <span>Block <span id="sha-block-idx">0</span> · Round <span id="sha-round-idx">0</span> of 64</span>
+          <span class="badge hash" id="sha-state-tag">INITIAL</span>
+        </div>
+
+        <div class="sha-state" id="sha-state-grid"></div>
+
+        <div class="formula-list" id="sha-formula"></div>
+
+        <div class="step-controls">
+          <button id="sha-prev">◀ Prev</button>
+          <button id="sha-next" class="primary">Next ▶</button>
+          <button id="sha-skip-block">Skip block</button>
+          <button id="sha-end">▶▶ Finish</button>
+          <button id="sha-reset">⟲ Reset</button>
+          <span class="step-counter" id="sha-counter">step 0/64</span>
+        </div>
+
+        <div class="hash-output" id="sha-final" style="display:none;">
+          <div class="ho-label">// SHA-256 output (32 bytes)</div>
+          <div class="ho-value" id="sha-final-hex"></div>
+        </div>
+      </div>
+      <div class="note">
+        <div class="note-label">// what's happening</div>
+        <h3 id="sha-note-title">SHA-256 in one paragraph</h3>
+        <div id="sha-note-body">
+          <p>
+            SHA-256 maintains 8 32-bit working variables (<code>a</code>
+            through <code>h</code>) initialized to fixed constants
+            (<code>H₀</code> — the fractional parts of square roots of small
+            primes). For each 64-byte block, the message is expanded into 64
+            32-bit words (<code>W₀…W₆₃</code>), and 64 rounds of mixing run.
+          </p>
+          <p>
+            Each round combines the current state with a round constant
+            <code>K[i]</code> (from cube roots of small primes) and the
+            corresponding message word <code>W[i]</code>, mostly through
+            32-bit XORs, rotations, and additions modulo 2<sup>32</sup>. After
+            64 rounds, the new working state is added back to the previous
+            <code>H</code> and we move to the next block.
+          </p>
+          <p>
+            Press <strong>Next</strong> to step through one round at a time.
+            <strong>Skip block</strong> jumps to the end of the current
+            block's compression. The 8 working variables are shown in the
+            grid above; cells highlight when their value just changed.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ /03 SPONGE ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/03</span>
+      <h2 class="section-title">the sponge — SHA-3</h2>
+      <span class="section-tag hash">Keccak · standardized 2015</span>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        SHA-3 isn't a faster SHA-2. It's a totally different construction
+        designed as a hedge: if anyone ever found a flaw in Merkle-Damgård,
+        the world would have a fallback that doesn't share the same
+        mathematical structure.
+      </p>
+      <p>
+        Instead of a small state threaded through compression rounds, SHA-3
+        uses a giant <em class="highlight">sponge</em>: a 1600-bit state that absorbs
+        message blocks by XOR'ing them in, then squeezes hash output bits
+        out, with a permutation applied between operations. The state is
+        organized as a 5×5×64 cube; the permutation does five things
+        (theta, rho, pi, chi, iota) for 24 rounds.
+      </p>
+    </div>
+
+    <div class="sponge-card">
+      <svg class="sponge-svg" viewBox="0 0 900 320" width="100%">
+        <!-- Absorb phase -->
+        <text class="label" x="20" y="30" font-weight="500">// absorb</text>
+        <text class="small-label" x="20" y="45">XOR each message block into the rate; permute; repeat</text>
+
+        <!-- Message blocks -->
+        <rect class="msg-block" x="20" y="80" width="60" height="36" />
+        <text class="label" x="32" y="103">M₁</text>
+        <rect class="msg-block" x="20" y="130" width="60" height="36" />
+        <text class="label" x="32" y="153">M₂</text>
+        <rect class="msg-block" x="20" y="180" width="60" height="36" />
+        <text class="label" x="32" y="203">M₃</text>
+
+        <!-- XOR symbols -->
+        <circle class="xor" cx="130" cy="98" r="10"/><text class="xor-text" x="125" y="103">⊕</text>
+        <circle class="xor" cx="320" cy="98" r="10"/><text class="xor-text" x="315" y="103">⊕</text>
+        <circle class="xor" cx="510" cy="98" r="10"/><text class="xor-text" x="505" y="103">⊕</text>
+
+        <!-- Arrows from msg blocks down then right -->
+        <path class="arrow" d="M 80 98 L 120 98" />
+        <path class="arrow" d="M 80 148 L 100 148 L 100 110 L 308 110 L 308 105" />
+        <path class="arrow" d="M 80 198 L 100 198 L 100 110 L 100 110 M 100 110 L 498 110 L 498 105" stroke-dasharray="3 3"/>
+
+        <!-- State boxes (rate + capacity) -->
+        <rect class="rate" x="160" y="80" width="120" height="36" />
+        <text class="label" x="175" y="103">rate (1088 b)</text>
+        <rect class="capacity" x="160" y="120" width="120" height="48" />
+        <text class="small-label" x="175" y="142">capacity</text>
+        <text class="small-label" x="175" y="158">(512 b)</text>
+
+        <rect class="rate" x="350" y="80" width="120" height="36" />
+        <text class="label" x="365" y="103">rate</text>
+        <rect class="capacity" x="350" y="120" width="120" height="48" />
+        <text class="small-label" x="365" y="148">capacity</text>
+
+        <rect class="rate" x="540" y="80" width="120" height="36" />
+        <text class="label" x="555" y="103">rate</text>
+        <rect class="capacity" x="540" y="120" width="120" height="48" />
+        <text class="small-label" x="555" y="148">capacity</text>
+
+        <!-- Permutation -->
+        <rect class="perm" x="290" y="80" width="50" height="88" />
+        <text class="label perm-text" x="305" y="120" text-anchor="start">f</text>
+        <text class="small-label perm-text" x="298" y="138" fill="rgba(241,236,226,0.6)">24 rds</text>
+        <rect class="perm" x="480" y="80" width="50" height="88" />
+        <text class="label perm-text" x="495" y="120" text-anchor="start">f</text>
+        <text class="small-label perm-text" x="488" y="138" fill="rgba(241,236,226,0.6)">24 rds</text>
+        <rect class="perm" x="670" y="80" width="50" height="88" />
+        <text class="label perm-text" x="685" y="120" text-anchor="start">f</text>
+        <text class="small-label perm-text" x="678" y="138" fill="rgba(241,236,226,0.6)">24 rds</text>
+
+        <!-- Squeeze phase -->
+        <text class="label" x="20" y="260" font-weight="500">// squeeze</text>
+        <text class="small-label" x="20" y="275">read output from the rate; permute again if you need more</text>
+
+        <rect class="rate" x="540" y="240" width="120" height="36" />
+        <text class="label" x="555" y="263">rate</text>
+        <rect class="capacity" x="540" y="280" width="120" height="20" />
+
+        <path class="arrow" d="M 600 220 L 600 240" />
+
+        <rect class="out-block" x="700" y="240" width="60" height="36" />
+        <text class="label" x="710" y="263" fill="#0d0d0e">256b</text>
+        <path class="arrow" d="M 660 258 L 700 258" marker-end="" />
+
+        <text class="small-label" x="780" y="263">SHA3-256 hash</text>
+      </svg>
+    </div>
+
+    <div class="primer-essay">
+      <p>
+        For SHA3-256 specifically, the rate is 1088 bits (136 bytes) and the
+        capacity is 512 bits. Each message block is 136 bytes; the
+        permutation runs after each absorb. To produce 256 bits of output,
+        a single squeeze of the rate is enough.
+      </p>
+      <p>
+        A consequence of the structure: SHA-3 is naturally extensible. The
+        same primitive supports arbitrary output lengths
+        (<em class="h">SHAKE-128</em>, <em class="h">SHAKE-256</em>) just by
+        squeezing more bits, with extra permutations in between. ML-KEM and
+        ML-DSA use SHAKE internally as their pseudo-random generator —
+        which is why post-quantum cryptography quietly depends on SHA-3
+        even though it wasn't strictly required to.
+      </p>
+      <p>
+        Performance-wise, SHA-3 in software is somewhat slower than SHA-256.
+        In hardware (where Keccak's bitwise structure shines), the gap
+        narrows. For most applications, SHA-256 remains the practical
+        default; SHA-3 is the strategic backup.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /04 HMAC ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/04</span>
+      <h2 class="section-title">HMAC — authenticate with a key</h2>
+      <span class="section-tag hmac">RFC 2104</span>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        A plain hash is unkeyed: anyone can compute it, anyone can verify
+        it. That's useless for authentication — a man-in-the-middle could
+        rewrite a message and recompute the hash. <em class="highlight">HMAC</em>
+        adds a secret key to a hash, producing an authenticator that only
+        someone with the key can generate or verify.
+      </p>
+      <p>
+        The construction is bizarrely simple: hash the message twice, with
+        a key XOR'd against two different fixed pads. That's it. The
+        cleverness is in why it's secure — the double-hash structure is
+        what saves it from length-extension attacks that affect plain
+        SHA-256(key || message).
+      </p>
+    </div>
+
+    <div class="payload-card">
+      <div class="pc-row">
+        <label>Key</label>
+        <input type="text" id="hmac-key" value="secret" maxlength="60">
+      </div>
+      <div class="pc-row">
+        <label>Message</label>
+        <input type="text" id="hmac-msg" value="The quick brown fox" maxlength="60">
+      </div>
+      <div class="pc-row">
+        <button id="hmac-compute" class="primary">Compute HMAC-SHA-256</button>
+      </div>
+    </div>
+
+    <div class="hmac-grid" id="hmac-steps"></div>
+
+    <div class="hash-output" id="hmac-final" style="display:none;">
+      <div class="ho-label">// HMAC-SHA-256 (32 bytes)</div>
+      <div class="ho-value" id="hmac-final-hex"></div>
+    </div>
+
+    <div class="note" style="margin-top:24px;">
+      <div class="note-label">// the formula</div>
+      <h3>Why two passes?</h3>
+      <p>
+        <code>HMAC(K, m) = H((K' ⊕ opad) ∥ H((K' ⊕ ipad) ∥ m))</code>
+      </p>
+      <p>
+        Where <code>K'</code> is the key normalized to the hash's block size
+        (64 bytes for SHA-256): hashed if too long, zero-padded if too
+        short. <code>ipad = 0x36</code> repeated 64 times,
+        <code>opad = 0x5C</code> repeated 64 times. Two specific constants
+        chosen so that <code>ipad ⊕ opad</code> has high Hamming weight —
+        which the security proof needs.
+      </p>
+      <p>
+        The two passes <em class="h">break length-extension</em>: the inner hash
+        produces a 32-byte digest with no key material in the visible output;
+        the outer hash adds the key again so the final tag depends on the
+        key in a way that can't be extended without knowing the key. With
+        plain <code>H(K ∥ m)</code>, an attacker who saw a tag could append
+        bytes and produce a valid tag for the longer message — a real attack
+        that broke MD5-based MACs in the wild.
+      </p>
+      <p>
+        HMAC is what TLS uses for cookie integrity, what JWT uses for token
+        signing, what HKDF uses internally as its PRF. It's the
+        <em class="h">de facto</em> way to combine a key and a message into an
+        authenticator built from a hash.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /05 BIRTHDAY ATTACK ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/05</span>
+      <h2 class="section-title">birthday-attack collision finder</h2>
+      <span class="section-tag collision">2<sup>n/2</sup> work</span>
+    </div>
+
+    <div class="primer-essay" style="margin-bottom: 28px;">
+      <p>
+        The birthday paradox: in a room of 23 people, there's a 50% chance
+        two share a birthday. The math: with N possible birthdays and k
+        people, the probability of a collision is
+        <code>~k²/2N</code>. Set that to 0.5 and you get
+        <code>k ≈ √N = √365 ≈ 19</code> for actual birthdays
+        (closer to 23 once you account for higher-order terms).
+      </p>
+      <p>
+        For an n-bit hash function, <code>N = 2<sup>n</sup></code>, so you
+        find a collision after roughly <code>2<sup>n/2</sup></code> tries —
+        not the <code>2<sup>n</sup></code> you might naively expect. That's
+        why a 128-bit hash gives only 64 bits of collision resistance.
+      </p>
+      <p>
+        Below: real SHA-256, truncated to whatever bit length you choose.
+        Click <strong>Find collision</strong> and watch the simulator hash
+        random inputs until two of them produce the same truncated digest.
+      </p>
+    </div>
+
+    <div class="bday-card">
+      <div class="ctl-row">
+        <label>Truncate SHA-256 to</label>
+        <select id="bday-bits">
+          <option value="8">8 bits (instant)</option>
+          <option value="12">12 bits (fast)</option>
+          <option value="16">16 bits (typical)</option>
+          <option value="20" selected>20 bits (a moment)</option>
+          <option value="24">24 bits (a few seconds)</option>
+          <option value="28">28 bits (≥ 30s, may stall)</option>
+          <option value="32">32 bits (minutes)</option>
+        </select>
+        <button id="bday-run" class="primary">Find collision</button>
+        <button id="bday-stop">Stop</button>
+      </div>
+
+      <div class="bday-stats">
+        <div class="bday-stat">
+          <div class="bs-label">tries so far</div>
+          <div class="bs-value" id="bday-tries">0</div>
+        </div>
+        <div class="bday-stat expected">
+          <div class="bs-label">birthday expected</div>
+          <div class="bs-value" id="bday-expected">—</div>
+        </div>
+        <div class="bday-stat">
+          <div class="bs-label">unique digests seen</div>
+          <div class="bs-value" id="bday-unique">0</div>
+        </div>
+        <div class="bday-stat found">
+          <div class="bs-label">collision</div>
+          <div class="bs-value" id="bday-status">searching…</div>
+        </div>
+      </div>
+
+      <div class="bday-progress"><div class="bday-progress-bar" id="bday-bar"></div></div>
+
+      <div class="bday-collision" id="bday-collision">
+        <div class="bc-label">// collision found</div>
+        <div class="bc-row"><span class="lbl">message A:</span><code id="bday-a-msg">—</code></div>
+        <div class="bc-row"><span class="lbl">SHA-256(A):</span><code id="bday-a-hash">—</code></div>
+        <div class="bc-row"><span class="lbl">message B:</span><code id="bday-b-msg">—</code></div>
+        <div class="bc-row"><span class="lbl">SHA-256(B):</span><code id="bday-b-hash">—</code></div>
+        <div class="bc-row" style="margin-top:8px;"><span class="lbl">truncated:</span><strong id="bday-trunc">—</strong></div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="note-label">// what this proves</div>
+      <h3>Real SHA-256 is fine; truncated SHA-256 is not</h3>
+      <p>
+        The collisions you find above aren't bugs in SHA-256 — they're a
+        consequence of throwing away most of the digest. With 24 bits of
+        output (3 bytes), the birthday bound is just 4096 tries. With the
+        full 256 bits, it's 2<sup>128</sup> tries, which (at modern
+        bitcoin-network speeds of ~10<sup>20</sup> hashes per second) would
+        take ~10<sup>18</sup> years — about 100 million times the age of the
+        universe.
+      </p>
+      <p>
+        That's why hash truncation is hazardous. <em class="h">SHA-256/128</em> (truncate to
+        128 bits) gives 64-bit collision resistance — barely
+        enough today, definitely not for a 50-year secret.
+        <em class="h">MD5</em> (128 bits) was once expected to give 64-bit
+        collision resistance; in 2004 Wang found explicit collisions in
+        seconds via a non-birthday attack, and MD5 has been retired from
+        cryptographic use ever since.
+      </p>
+      <p>
+        SHA-1 (160 bits) followed in 2017, when Google demonstrated the
+        first practical SHA-1 collision (the "SHAttered" attack). For new
+        applications, <strong>SHA-256 minimum</strong>; <strong>SHA-384 or
+        SHA-512 for things that need to last decades</strong>.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ /06 HASH FAMILIES ============ -->
+  <section>
+    <div class="section-head">
+      <span class="section-num">/06</span>
+      <h2 class="section-title">the hash families</h2>
+    </div>
+
+    <table class="compare-table">
+      <thead>
+        <tr>
+          <th>name</th>
+          <th>output size</th>
+          <th>family</th>
+          <th>status</th>
+          <th>notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>MD5</td>
+          <td>128 bit</td>
+          <td>Merkle-Damgård</td>
+          <td class="broken">BROKEN</td>
+          <td>Wang 2004 collision attack. Still widely used as a non-cryptographic checksum; never use for security.</td>
+        </tr>
+        <tr>
+          <td>SHA-1</td>
+          <td>160 bit</td>
+          <td>Merkle-Damgård</td>
+          <td class="broken">BROKEN</td>
+          <td>SHAttered 2017 — Google found two PDFs with the same SHA-1. Retired from TLS, certificates, signatures. Still in some legacy git contexts (transitioning to SHA-256).</td>
+        </tr>
+        <tr>
+          <td>SHA-256</td>
+          <td>256 bit</td>
+          <td>Merkle-Damgård (SHA-2)</td>
+          <td class="good">GOOD</td>
+          <td>Workhorse of TLS, signatures, blockchains, Git (since 2.42). Vulnerable to length-extension; use HMAC-SHA-256 if that matters.</td>
+        </tr>
+        <tr>
+          <td>SHA-384 / SHA-512</td>
+          <td>384 / 512 bit</td>
+          <td>Merkle-Damgård (SHA-2)</td>
+          <td class="good">GOOD</td>
+          <td>Larger SHA-2 variants. Use when you need post-quantum hash collision resistance (Grover halves the bound, so 256-bit hash gives 128-bit PQ collision resistance).</td>
+        </tr>
+        <tr>
+          <td>SHA3-256 / SHA3-512</td>
+          <td>256 / 512 bit</td>
+          <td>Sponge (Keccak)</td>
+          <td class="good">GOOD</td>
+          <td>NIST's structural alternative to SHA-2. Standardized 2015 (FIPS 202). Used internally by ML-KEM and ML-DSA via SHAKE.</td>
+        </tr>
+        <tr>
+          <td>SHAKE-128 / SHAKE-256</td>
+          <td>arbitrary</td>
+          <td>Sponge (Keccak)</td>
+          <td class="good">GOOD</td>
+          <td>Variable-length output extendable-output functions. Same Keccak permutation, squeeze more bits as needed. The PRF for ML-KEM/ML-DSA.</td>
+        </tr>
+        <tr>
+          <td>BLAKE2 / BLAKE3</td>
+          <td>256 / 256 bit</td>
+          <td>Compression tree</td>
+          <td class="good">GOOD</td>
+          <td>Faster than SHA-2 in software. BLAKE2 in libsodium and OpenSSH; BLAKE3 in Cargo, content-addressable storage. Not standardized by NIST.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="note">
+      <div class="note-label">// when to use which</div>
+      <h3>Practical guidance</h3>
+      <p>
+        <strong>For most things</strong>, use SHA-256. It's standardized
+        everywhere, hardware-accelerated on every modern CPU (SHA-NI on
+        x86, ARMv8 crypto extensions), and well-understood after 25 years
+        of analysis.
+      </p>
+      <p>
+        <strong>For HMAC</strong>, use HMAC-SHA-256. The pad-and-double-hash
+        construction immunizes against length-extension and gives you a
+        proper keyed pseudo-random function.
+      </p>
+      <p>
+        <strong>For post-quantum applications</strong>, use SHA-384 or larger.
+        Grover's algorithm halves the effective collision-resistance bound,
+        so a 256-bit hash provides 128-bit post-quantum collision resistance —
+        enough for now, but a 384-bit hash gives 192-bit margin without
+        much extra cost.
+      </p>
+      <p>
+        <strong>For variable-length output</strong> (key derivation,
+        commitment schemes, lattice cryptography), use SHAKE-128 or
+        SHAKE-256. The sponge structure handles arbitrary lengths natively.
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div>the <span class="silent" style="text-decoration: line-through; color: var(--muted);">q</span> is silent · open source</div>
+  <div>
+    <a href="/">home</a> ·
+    <a href="/guides/">guides</a> ·
+    <a href="https://github.com/harpoonsecurity" target="_blank" rel="noopener">github</a>
+  </div>
+</footer>
+
+<script>
+"use strict";
+
+/* ============================================================
+   SHA-256 implementation — pure JS, FIPS 180-4
+   ============================================================ */
+
+const SHA_K = [
+  0x428a2f98|0, 0x71374491|0, 0xb5c0fbcf|0, 0xe9b5dba5|0, 0x3956c25b|0, 0x59f111f1|0, 0x923f82a4|0, 0xab1c5ed5|0,
+  0xd807aa98|0, 0x12835b01|0, 0x243185be|0, 0x550c7dc3|0, 0x72be5d74|0, 0x80deb1fe|0, 0x9bdc06a7|0, 0xc19bf174|0,
+  0xe49b69c1|0, 0xefbe4786|0, 0x0fc19dc6|0, 0x240ca1cc|0, 0x2de92c6f|0, 0x4a7484aa|0, 0x5cb0a9dc|0, 0x76f988da|0,
+  0x983e5152|0, 0xa831c66d|0, 0xb00327c8|0, 0xbf597fc7|0, 0xc6e00bf3|0, 0xd5a79147|0, 0x06ca6351|0, 0x14292967|0,
+  0x27b70a85|0, 0x2e1b2138|0, 0x4d2c6dfc|0, 0x53380d13|0, 0x650a7354|0, 0x766a0abb|0, 0x81c2c92e|0, 0x92722c85|0,
+  0xa2bfe8a1|0, 0xa81a664b|0, 0xc24b8b70|0, 0xc76c51a3|0, 0xd192e819|0, 0xd6990624|0, 0xf40e3585|0, 0x106aa070|0,
+  0x19a4c116|0, 0x1e376c08|0, 0x2748774c|0, 0x34b0bcb5|0, 0x391c0cb3|0, 0x4ed8aa4a|0, 0x5b9cca4f|0, 0x682e6ff3|0,
+  0x748f82ee|0, 0x78a5636f|0, 0x84c87814|0, 0x8cc70208|0, 0x90befffa|0, 0xa4506ceb|0, 0xbef9a3f7|0, 0xc67178f2|0,
+];
+
+const SHA_H0 = [
+  0x6a09e667|0, 0xbb67ae85|0, 0x3c6ef372|0, 0xa54ff53a|0,
+  0x510e527f|0, 0x9b05688c|0, 0x1f83d9ab|0, 0x5be0cd19|0,
+];
+
+function rotr32(x, n) { return ((x >>> n) | (x << (32 - n))) >>> 0; }
+function shr32(x, n) { return (x >>> n) >>> 0; }
+function add32(a, b) { return ((a + b) & 0xffffffff) >>> 0; }
+function ch32(x, y, z) { return ((x & y) ^ (~x & z)) >>> 0; }
+function maj32(x, y, z) { return ((x & y) ^ (x & z) ^ (y & z)) >>> 0; }
+function bigSig0(x) { return (rotr32(x, 2) ^ rotr32(x, 13) ^ rotr32(x, 22)) >>> 0; }
+function bigSig1(x) { return (rotr32(x, 6) ^ rotr32(x, 11) ^ rotr32(x, 25)) >>> 0; }
+function smallSig0(x) { return (rotr32(x, 7) ^ rotr32(x, 18) ^ shr32(x, 3)) >>> 0; }
+function smallSig1(x) { return (rotr32(x, 17) ^ rotr32(x, 19) ^ shr32(x, 10)) >>> 0; }
+
+function sha256Pad(msg) {
+  const bitLen = msg.length * 8;
+  const out = Array.from(msg);
+  out.push(0x80);
+  while ((out.length % 64) !== 56) out.push(0);
+  // 64-bit big-endian length
+  for (let i = 7; i >= 0; i--) out.push((bitLen / Math.pow(2, i*8)) & 0xff);
+  return new Uint8Array(out);
+}
+
+function sha256(msgBytes) {
+  const padded = sha256Pad(msgBytes);
+  const H = SHA_H0.slice();
+  const blocks = [];
+  for (let blk = 0; blk < padded.length / 64; blk++) {
+    const W = new Array(64);
+    for (let i = 0; i < 16; i++) {
+      W[i] = ((padded[blk*64 + i*4] << 24) | (padded[blk*64 + i*4 + 1] << 16)
+            | (padded[blk*64 + i*4 + 2] << 8) | padded[blk*64 + i*4 + 3]) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      W[i] = add32(add32(smallSig1(W[i-2]), W[i-7]), add32(smallSig0(W[i-15]), W[i-16]));
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    const rounds = [];
+    rounds.push({ a, b, c, d, e, f, g, h, T1: 0, T2: 0, K: 0, W: 0, sig0: 0, sig1: 0, ch: 0, maj: 0, idx: -1 });
+    for (let i = 0; i < 64; i++) {
+      const sig1 = bigSig1(e);
+      const chv = ch32(e, f, g);
+      const T1 = add32(add32(add32(h, sig1), add32(chv, SHA_K[i])), W[i]);
+      const sig0 = bigSig0(a);
+      const majv = maj32(a, b, c);
+      const T2 = add32(sig0, majv);
+      h = g; g = f; f = e;
+      e = add32(d, T1);
+      d = c; c = b; b = a;
+      a = add32(T1, T2);
+      rounds.push({ a, b, c, d, e, f, g, h, T1, T2, K: SHA_K[i], W: W[i], sig0, sig1, ch: chv, maj: majv, idx: i });
+    }
+    H[0] = add32(H[0], a);
+    H[1] = add32(H[1], b);
+    H[2] = add32(H[2], c);
+    H[3] = add32(H[3], d);
+    H[4] = add32(H[4], e);
+    H[5] = add32(H[5], f);
+    H[6] = add32(H[6], g);
+    H[7] = add32(H[7], h);
+    blocks.push({ W, rounds, finalH: H.slice() });
+  }
+  // produce hash bytes
+  const hashBytes = new Uint8Array(32);
+  for (let i = 0; i < 8; i++) {
+    hashBytes[i*4]   = (H[i] >>> 24) & 0xff;
+    hashBytes[i*4+1] = (H[i] >>> 16) & 0xff;
+    hashBytes[i*4+2] = (H[i] >>> 8)  & 0xff;
+    hashBytes[i*4+3] = H[i] & 0xff;
+  }
+  return { hash: hashBytes, padded, blocks };
+}
+
+function sha256Hex(msgBytes) {
+  return bytesToHex(sha256(msgBytes).hash);
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function hexU32(x) { return ((x >>> 0)).toString(16).padStart(8, '0'); }
+const enc = new TextEncoder();
+
+/* ============================================================
+   HMAC-SHA-256
+   ============================================================ */
+
+function xorBytes(a, b) {
+  const out = new Uint8Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = a[i] ^ b[i];
+  return out;
+}
+
+function concat(a, b) {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a, 0); out.set(b, a.length);
+  return out;
+}
+
+function hmacSha256(keyBytes, msgBytes) {
+  const BLOCK = 64;
+  // K' — normalize
+  let K_;
+  let normalized;
+  if (keyBytes.length > BLOCK) {
+    K_ = sha256(keyBytes).hash; // 32 bytes
+    normalized = 'hashed (key was longer than block size)';
+  } else {
+    K_ = keyBytes;
+    normalized = 'used as-is';
+  }
+  // Pad with zeros to BLOCK
+  const Kp = new Uint8Array(BLOCK);
+  Kp.set(K_, 0);
+  // ipad/opad
+  const ipad = new Uint8Array(BLOCK).fill(0x36);
+  const opad = new Uint8Array(BLOCK).fill(0x5c);
+  const Kp_xor_ipad = xorBytes(Kp, ipad);
+  const Kp_xor_opad = xorBytes(Kp, opad);
+  const innerInput = concat(Kp_xor_ipad, msgBytes);
+  const innerHash = sha256(innerInput).hash;
+  const outerInput = concat(Kp_xor_opad, innerHash);
+  const finalHash = sha256(outerInput).hash;
+  return { Kp, normalized, Kp_xor_ipad, Kp_xor_opad, innerHash, finalHash };
+}
+
+/* ============================================================
+   UI: PADDED MESSAGE DISPLAY
+   ============================================================ */
+
+function renderPaddedMessage(msgLen, padded) {
+  const c = document.getElementById('padded-bytes');
+  let html = '';
+  for (let i = 0; i < padded.length; i++) {
+    const cls = i < msgLen ? 'original' : (i >= padded.length - 8 ? 'length' : 'padding');
+    if (i > 0 && i % 16 === 0) html += '<br>';
+    html += `<span class="byte ${cls}">${padded[i].toString(16).padStart(2, '0')}</span> `;
+  }
+  c.innerHTML = html;
+  document.querySelector('#padded-msg .pm-label').textContent =
+    `// padded to ${padded.length} bytes  ·  original ${msgLen} bytes (gray)  ·  padding (orange)  ·  64-bit length (highlighted)`;
+}
+
+function renderMdFlow(msgLen, blocks) {
+  const c = document.getElementById('md-flow');
+  c.innerHTML = '';
+  c.insertAdjacentHTML('beforeend',
+    `<div class="md-block iv"><div class="lbl">H₀</div><div class="val">init constants</div></div>`);
+  for (let i = 0; i < blocks.length; i++) {
+    c.insertAdjacentHTML('beforeend', `<span class="md-arrow">→</span>`);
+    c.insertAdjacentHTML('beforeend',
+      `<div class="md-block compress"><div class="lbl">block ${i+1}</div><div class="val">compress 64 rounds</div></div>`);
+  }
+  c.insertAdjacentHTML('beforeend', `<span class="md-arrow">→</span>`);
+  const finalHashHex = bytesToHex(new Uint8Array(blocks[blocks.length-1].finalH.flatMap(h => [
+    (h>>>24)&0xff, (h>>>16)&0xff, (h>>>8)&0xff, h&0xff
+  ])));
+  c.insertAdjacentHTML('beforeend',
+    `<div class="md-block final"><div class="lbl">H₈</div><div class="val">${finalHashHex.substring(0, 16)}…</div></div>`);
+}
+
+/* ============================================================
+   SHA-256 STEP UI
+   ============================================================ */
+
+let shaState = { padded: null, blocks: null, blockIdx: 0, roundIdx: -1, finalHash: null };
+
+function renderShaState(round, prevRound) {
+  const grid = document.getElementById('sha-state-grid');
+  grid.innerHTML = '';
+  const labels = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  for (const k of labels) {
+    const v = round[k];
+    const changed = prevRound && prevRound[k] !== v;
+    grid.insertAdjacentHTML('beforeend',
+      `<div class="sha-cell ${changed ? 'changed' : ''}">
+        <div class="sc-label">${k}</div>
+        <div class="sc-val">${hexU32(v)}</div>
+      </div>`);
+  }
+}
+
+function renderShaFormula(round) {
+  const c = document.getElementById('sha-formula');
+  if (round.idx < 0) {
+    c.innerHTML = `<div class="fl-row"><span class="lbl">state</span><span class="val">8 working variables initialized to H — fractional parts of √2, √3, √5, √7, √11, √13, √17, √19.</span></div>`;
+    return;
+  }
+  c.innerHTML = `
+    <div class="fl-row"><span class="lbl">K[${round.idx}]</span><span class="val">${hexU32(round.K)}</span></div>
+    <div class="fl-row"><span class="lbl">W[${round.idx}]</span><span class="val">${hexU32(round.W)}</span></div>
+    <div class="fl-row"><span class="lbl">Σ₁(e)</span><span class="val">${hexU32(round.sig1)}</span></div>
+    <div class="fl-row"><span class="lbl">Ch(e,f,g)</span><span class="val">${hexU32(round.ch)}</span></div>
+    <div class="fl-row sum"><span class="lbl">T1</span><span class="val">h + Σ₁(e) + Ch(e,f,g) + K + W = ${hexU32(round.T1)}</span></div>
+    <div class="fl-row"><span class="lbl">Σ₀(a)</span><span class="val">${hexU32(round.sig0)}</span></div>
+    <div class="fl-row"><span class="lbl">Maj(a,b,c)</span><span class="val">${hexU32(round.maj)}</span></div>
+    <div class="fl-row sum"><span class="lbl">T2</span><span class="val">Σ₀(a) + Maj(a,b,c) = ${hexU32(round.T2)}</span></div>
+    <div class="fl-row sum"><span class="lbl">new e</span><span class="val">d + T1 = ${hexU32(round.e)}</span></div>
+    <div class="fl-row sum"><span class="lbl">new a</span><span class="val">T1 + T2 = ${hexU32(round.a)}</span></div>
+  `;
+}
+
+function shaRender() {
+  const blk = shaState.blocks[shaState.blockIdx];
+  const round = blk.rounds[shaState.roundIdx + 1]; // +1 because rounds[0] is initial state
+  const prevRound = shaState.roundIdx > -1 ? blk.rounds[shaState.roundIdx] : null;
+
+  document.getElementById('sha-block-idx').textContent = shaState.blockIdx + 1;
+  document.getElementById('sha-round-idx').textContent = shaState.roundIdx === -1 ? '—' : shaState.roundIdx + 1;
+  document.getElementById('sha-counter').textContent = `block ${shaState.blockIdx + 1}/${shaState.blocks.length}  ·  round ${shaState.roundIdx + 1}/64`;
+  document.getElementById('sha-state-tag').textContent = shaState.roundIdx === -1 ? 'INITIAL' : `ROUND ${shaState.roundIdx + 1}`;
+
+  renderShaState(round, prevRound);
+  renderShaFormula(round);
+
+  // Note title
+  const title = shaState.roundIdx === -1 ? 'Block start — initial state' :
+    shaState.roundIdx === 63 ? 'Block end — state added back to H' :
+    `Round ${shaState.roundIdx + 1} of 64 — mixing in W[${shaState.roundIdx}]`;
+  document.getElementById('sha-note-title').textContent = title;
+
+  // Final
+  if (shaState.blockIdx === shaState.blocks.length - 1 && shaState.roundIdx === 63) {
+    document.getElementById('sha-final').style.display = 'block';
+    document.getElementById('sha-final-hex').textContent = bytesToHex(shaState.finalHash);
+  } else {
+    document.getElementById('sha-final').style.display = 'none';
+  }
+
+  document.getElementById('sha-prev').disabled =
+    shaState.blockIdx === 0 && shaState.roundIdx === -1;
+  document.getElementById('sha-next').disabled =
+    shaState.blockIdx === shaState.blocks.length - 1 && shaState.roundIdx === 63;
+}
+
+function shaCompute() {
+  const text = document.getElementById('sha-input').value;
+  const msgBytes = enc.encode(text);
+  const result = sha256(msgBytes);
+  shaState.padded = result.padded;
+  shaState.blocks = result.blocks;
+  shaState.blockIdx = 0;
+  shaState.roundIdx = -1;
+  shaState.finalHash = result.hash;
+  renderPaddedMessage(msgBytes.length, result.padded);
+  renderMdFlow(msgBytes.length, result.blocks);
+  shaRender();
+}
+
+function shaNext() {
+  if (shaState.roundIdx < 63) {
+    shaState.roundIdx++;
+  } else if (shaState.blockIdx < shaState.blocks.length - 1) {
+    shaState.blockIdx++;
+    shaState.roundIdx = -1;
+  }
+  shaRender();
+}
+
+function shaPrev() {
+  if (shaState.roundIdx > -1) {
+    shaState.roundIdx--;
+  } else if (shaState.blockIdx > 0) {
+    shaState.blockIdx--;
+    shaState.roundIdx = 63;
+  }
+  shaRender();
+}
+
+function shaSkipBlock() {
+  shaState.roundIdx = 63;
+  shaRender();
+}
+
+function shaEnd() {
+  shaState.blockIdx = shaState.blocks.length - 1;
+  shaState.roundIdx = 63;
+  shaRender();
+}
+
+function shaReset() {
+  shaState.blockIdx = 0;
+  shaState.roundIdx = -1;
+  shaRender();
+}
+
+function setupSha() {
+  document.getElementById('sha-compute').addEventListener('click', shaCompute);
+  document.getElementById('sha-prev').addEventListener('click', shaPrev);
+  document.getElementById('sha-next').addEventListener('click', shaNext);
+  document.getElementById('sha-skip-block').addEventListener('click', shaSkipBlock);
+  document.getElementById('sha-end').addEventListener('click', shaEnd);
+  document.getElementById('sha-reset').addEventListener('click', shaReset);
+  document.getElementById('sha-load-empty').addEventListener('click', () => {
+    document.getElementById('sha-input').value = ''; shaCompute();
+  });
+  document.getElementById('sha-load-abc').addEventListener('click', () => {
+    document.getElementById('sha-input').value = 'abc'; shaCompute();
+  });
+  document.getElementById('sha-load-hello').addEventListener('click', () => {
+    document.getElementById('sha-input').value = 'hello'; shaCompute();
+  });
+  document.getElementById('sha-load-quickbrown').addEventListener('click', () => {
+    document.getElementById('sha-input').value = 'The quick brown fox'; shaCompute();
+  });
+  shaCompute();
+}
+
+/* ============================================================
+   HMAC UI
+   ============================================================ */
+
+function bytesShort(b, max = 64) {
+  const hex = bytesToHex(b);
+  if (hex.length <= max * 2) return hex;
+  return hex.substring(0, max * 2 - 4) + ` …(${b.length} B)`;
+}
+
+function hmacRender() {
+  const key = enc.encode(document.getElementById('hmac-key').value);
+  const msg = enc.encode(document.getElementById('hmac-msg').value);
+  const r = hmacSha256(key, msg);
+
+  const c = document.getElementById('hmac-steps');
+  c.innerHTML = '';
+  c.insertAdjacentHTML('beforeend', `
+    <div class="hmac-step">
+      <div class="hs-num">// step 1</div>
+      <h4>Normalize key K → K'</h4>
+      <div class="hs-formula">K' = ${r.normalized}</div>
+      <div class="hs-bytes"><span class="lbl">K' (64 B)</span>${bytesShort(r.Kp)}</div>
+    </div>
+    <div class="hmac-step">
+      <div class="hs-num">// step 2</div>
+      <h4>K' ⊕ ipad</h4>
+      <div class="hs-formula">ipad = 0x36 × 64</div>
+      <div class="hs-bytes"><span class="lbl">K' ⊕ ipad</span>${bytesShort(r.Kp_xor_ipad)}</div>
+    </div>
+    <div class="hmac-step">
+      <div class="hs-num">// step 3</div>
+      <h4>Inner hash</h4>
+      <div class="hs-formula">inner = SHA-256((K' ⊕ ipad) ∥ message)</div>
+      <div class="hs-bytes"><span class="lbl">inner (32 B)</span>${bytesToHex(r.innerHash)}</div>
+    </div>
+    <div class="hmac-step">
+      <div class="hs-num">// step 4</div>
+      <h4>K' ⊕ opad</h4>
+      <div class="hs-formula">opad = 0x5C × 64</div>
+      <div class="hs-bytes"><span class="lbl">K' ⊕ opad</span>${bytesShort(r.Kp_xor_opad)}</div>
+    </div>
+    <div class="hmac-step active">
+      <div class="hs-num">// step 5</div>
+      <h4>Outer hash → HMAC</h4>
+      <div class="hs-formula">HMAC = SHA-256((K' ⊕ opad) ∥ inner)</div>
+      <div class="hs-bytes"><span class="lbl">final tag (32 B)</span>${bytesToHex(r.finalHash)}</div>
+    </div>
+  `);
+
+  document.getElementById('hmac-final').style.display = 'block';
+  document.getElementById('hmac-final-hex').textContent = bytesToHex(r.finalHash);
+}
+
+function setupHmac() {
+  document.getElementById('hmac-compute').addEventListener('click', hmacRender);
+  hmacRender();
+}
+
+/* ============================================================
+   BIRTHDAY ATTACK
+   ============================================================ */
+
+let bdayRunning = false;
+let bdayStop = false;
+
+function setupBday() {
+  document.getElementById('bday-run').addEventListener('click', () => {
+    if (bdayRunning) return;
+    bdayRun();
+  });
+  document.getElementById('bday-stop').addEventListener('click', () => { bdayStop = true; });
+  document.getElementById('bday-bits').addEventListener('change', () => {
+    const bits = parseInt(document.getElementById('bday-bits').value, 10);
+    document.getElementById('bday-expected').textContent =
+      Math.round(Math.sqrt(Math.PI * Math.pow(2, bits) / 2)).toLocaleString();
+  });
+  // initialize expected
+  document.getElementById('bday-expected').textContent =
+    Math.round(Math.sqrt(Math.PI * Math.pow(2, 20) / 2)).toLocaleString();
+}
+
+async function bdayRun() {
+  bdayRunning = true; bdayStop = false;
+  const bits = parseInt(document.getElementById('bday-bits').value, 10);
+  const mask = bits >= 32 ? 0xffffffff : ((1 << bits) - 1) >>> 0;
+  const expected = Math.round(Math.sqrt(Math.PI * Math.pow(2, bits) / 2));
+  document.getElementById('bday-expected').textContent = expected.toLocaleString();
+  document.getElementById('bday-collision').classList.remove('shown');
+  document.getElementById('bday-status').textContent = 'searching…';
+  document.getElementById('bday-status').style.color = 'var(--ink)';
+
+  const seen = new Map();
+  let tries = 0;
+  let found = null;
+
+  // Choose batch size based on bits
+  const batchSize = bits <= 16 ? 200 : bits <= 24 ? 2000 : 20000;
+  let lastUiUpdate = 0;
+  while (!bdayStop && !found) {
+    for (let i = 0; i < batchSize; i++) {
+      tries++;
+      const msg = `m${tries}-${Math.random().toString(36).slice(2)}`;
+      const hash = sha256(enc.encode(msg)).hash;
+      // Truncate to first `bits` bits (big-endian); use first 4 bytes
+      let truncatedU32 = (hash[0] << 24 | hash[1] << 16 | hash[2] << 8 | hash[3]) >>> 0;
+      let truncated;
+      if (bits >= 32) truncated = truncatedU32;
+      else truncated = (truncatedU32 >>> (32 - bits)) & mask;
+      const key = String(truncated);
+      if (seen.has(key)) {
+        found = { msgA: seen.get(key).msg, hashA: seen.get(key).hash, msgB: msg, hashB: hash, truncated };
+        break;
+      }
+      seen.set(key, { msg, hash });
+    }
+    if (Date.now() - lastUiUpdate > 60) {
+      document.getElementById('bday-tries').textContent = tries.toLocaleString();
+      document.getElementById('bday-unique').textContent = seen.size.toLocaleString();
+      const pct = Math.min(100, (tries / (expected * 2)) * 100);
+      document.getElementById('bday-bar').style.width = pct + '%';
+      lastUiUpdate = Date.now();
+      // Yield to UI
+      await new Promise(r => setTimeout(r, 0));
+    }
+    if (tries > expected * 8) { bdayStop = true; break; } // safety
+  }
+
+  document.getElementById('bday-tries').textContent = tries.toLocaleString();
+  document.getElementById('bday-unique').textContent = seen.size.toLocaleString();
+  if (found) {
+    document.getElementById('bday-status').textContent = 'FOUND';
+    document.getElementById('bday-status').style.color = 'var(--collision)';
+    document.getElementById('bday-bar').style.width = '100%';
+    document.getElementById('bday-collision').classList.add('shown');
+    document.getElementById('bday-a-msg').textContent = found.msgA;
+    document.getElementById('bday-a-hash').textContent = bytesToHex(found.hashA);
+    document.getElementById('bday-b-msg').textContent = found.msgB;
+    document.getElementById('bday-b-hash').textContent = bytesToHex(found.hashB);
+    document.getElementById('bday-trunc').textContent = `0x${found.truncated.toString(16).padStart(Math.ceil(bits/4), '0')}  (${bits} bits)`;
+  } else {
+    document.getElementById('bday-status').textContent = 'stopped';
+  }
+  bdayRunning = false;
+}
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+
+document.addEventListener('DOMContentLoaded', () => {
+  setupSha();
+  setupHmac();
+  setupBday();
+});
+</script>
+
+</body>
+</html>
